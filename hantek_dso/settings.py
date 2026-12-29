@@ -33,27 +33,36 @@ class Field:
     size: int
 
 
-def load_layout(path: str | None = None) -> list[Field]:
-    path = path or os.path.join(_HERE, "protocol.inf")
+def parse_layout(text: str) -> list[Field]:
+    """Parse the text of a protocol.inf / keyprotocol.inf file."""
     fields: list[Field] = []
     off = 0
     started = False
-    with open(path, encoding="latin-1") as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith(("#", "/")):
-                continue
-            if line.startswith("[START]"):
-                started = True
-                continue
-            if line.startswith("[END]"):
-                break
-            if not started or not line.startswith("["):
-                continue
-            name, _, rest = line[1:].partition("]")
-            fields.append(Field(name, off, int(rest.split()[0])))
-            off += fields[-1].size
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "/")):
+            continue
+        if line.startswith("[START]"):
+            started = True
+            continue
+        if line.startswith("[END]"):
+            break
+        if not started or not line.startswith("["):
+            continue
+        name, _, rest = line[1:].partition("]")
+        fields.append(Field(name, off, int(rest.split()[0])))
+        off += fields[-1].size
     return fields
+
+
+def layout_size(layout: list[Field]) -> int:
+    return sum(f.size for f in layout)
+
+
+def load_layout(path: str | None = None) -> list[Field]:
+    path = path or os.path.join(_HERE, "protocol.inf")
+    with open(path, encoding="latin-1") as f:
+        return parse_layout(f.read())
 
 
 def load_keys(path: str | None = None) -> dict[str, int]:
@@ -62,7 +71,7 @@ def load_keys(path: str | None = None) -> dict[str, int]:
 
 
 LAYOUT = load_layout()
-LAYOUT_SIZE = sum(f.size for f in LAYOUT)
+LAYOUT_SIZE = layout_size(LAYOUT)
 KEYS = load_keys()
 
 # Fields that the scope applies immediately when written with command 0x11 and
@@ -84,6 +93,8 @@ SAFE_WRITE_FIELDS = {
 # --- enumerations ----------------------------------------------------------
 VOLTS_PER_DIV = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
 MIN_VB_INDEX = 1  # 1 mV/div is not offered on the DSO5102P
+# The MSO5102D's indices are one lower. Only index 6 (200 mV) was checked [HW].
+MSO_VOLTS_PER_DIV = VOLTS_PER_DIV[1:]
 COUPLING = ["DC", "AC", "GND"]
 PROBE = [1, 10, 100, 1000]
 TIMEBASE = [m * 10.0 ** e for e in range(-9, 2) for m in (2, 4, 8)]
@@ -177,6 +188,10 @@ class Settings:
         return bytes(buf)
 
     # convenience -------------------------------------------------------
+    def is_mso(self) -> bool:
+        """True for a model with a logic analyser (seen on an MSO5102D)."""
+        return "LA-SWI" in self.values
+
     def channel_on(self, ch: int) -> bool:
         return bool(self.get(f"VERT-CH{ch}-DISP", 0))
 
@@ -185,15 +200,18 @@ class Settings:
 
     def volts_per_div(self, ch: int) -> float | None:
         i = self.get(f"VERT-CH{ch}-VB")
-        if i is None or not 0 <= i < len(VOLTS_PER_DIV):
+        table = MSO_VOLTS_PER_DIV if self.is_mso() else VOLTS_PER_DIV
+        if i is None or not 0 <= i < len(table):
             return None
-        return VOLTS_PER_DIV[i] * self.probe(ch)
+        return table[i] * self.probe(ch)
 
     def position(self, ch: int) -> int:
         return self.get(f"VERT-CH{ch}-POS", 0)
 
     def seconds_per_div(self) -> float | None:
-        i = self.get("HORIZ-TB")
+        # On an MSO5102D at 80 ns/div, HORIZ-TB was one or two steps slower than
+        # the screen, and HORIZ-WIN-TB matched it [HW].
+        i = self.get("HORIZ-WIN-TB" if self.is_mso() else "HORIZ-TB")
         if i is None or not 0 <= i < len(TIMEBASE):
             return None
         return TIMEBASE[i]

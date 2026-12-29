@@ -32,7 +32,8 @@ def cmd_info(args):
     print(f"settings block: {len(st.raw)} bytes")
     for ch in (1, 2):
         print(f"CH{ch}: on={st.channel_on(ch)} V/div={st.volts_per_div(ch)} pos={st.position(ch)}")
-    print("timebase s/div:", st.seconds_per_div(), "(index", st.get("HORIZ-TB"), ")")
+    print("timebase s/div:", st.seconds_per_div(),
+          "(index", st.get("HORIZ-WIN-TB" if st.is_mso() else "HORIZ-TB"), ")")
 
 
 def cmd_settings(args):

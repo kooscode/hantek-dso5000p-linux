@@ -6,8 +6,8 @@ import time
 from dataclasses import dataclass
 
 from . import protocol as P
-from .settings import (ACQUIRE_MENU_ID, KEYS, LAYOUT_SIZE, SAFE_WRITE_FIELDS, TRIGGER_MENU_ID,
-                       TRIGGER_MENU_MODE_KEY, Settings)
+from .settings import (ACQUIRE_MENU_ID, KEYS, LAYOUT, SAFE_WRITE_FIELDS, TRIGGER_MENU_ID,
+                       TRIGGER_MENU_MODE_KEY, Settings, layout_size, parse_layout)
 from .transport import UsbTransport
 
 SCREEN_W, SCREEN_H = 800, 480
@@ -58,6 +58,8 @@ class DSO5000P:
         self.debug = debug
         self.deframer = P.Deframer()
         self._pending: list[P.Packet] = []
+        self.layout = LAYOUT
+        self._asked_layout = False
         self.min_gap = 0.08
         self._last_io = 0.0
         self.t.drain(50)
@@ -160,14 +162,21 @@ class DSO5000P:
 
     def read_settings(self) -> Settings:
         raw = self.read_settings_raw()
-        if len(raw) != LAYOUT_SIZE:
-            # Layout differs from bundled protocol.inf; still decode what fits.
-            pass
-        return Settings(raw)
+        if len(raw) != layout_size(self.layout) and not self._asked_layout:
+            # Another model: its own /protocol.inf says where the fields are.
+            self._asked_layout = True
+            layout = parse_layout(self.read_file("/protocol.inf").decode("latin-1"))
+            if layout_size(layout) == len(raw):
+                self.layout = layout
+        # If no layout fits, still decode what does; write_settings() refuses.
+        return Settings(raw, self.layout)
 
     def write_settings(self, raw: bytes) -> bool:
         """Apply a full settings block. Scope replies 0x00 ok / 0xff rejected."""
-        depth_field = next(f for f in Settings(raw).layout if f.name == "ACQURIE-STORE-DEPTH")
+        if len(raw) != layout_size(self.layout):
+            raise ScopeError(f"settings writes are disabled: the scope's block is {len(raw)} bytes "
+                             f"and the known layout is {layout_size(self.layout)}")
+        depth_field = next(f for f in self.layout if f.name == "ACQURIE-STORE-DEPTH")
         depth = raw[depth_field.offset]
         if depth not in (0, 2, 4, 6, 7):
             # Deep memory (512K/1M, only selectable with the patched firmware)
@@ -415,7 +424,8 @@ class DSO5000P:
     def read_waveform(self, source: int = P.SRC_CH1, timeout: float = 15.0) -> list[Waveform]:
         """Read the displayed record of CH1 (0), CH2 (1), scope MATH (3) or all (4).
 
-        Reply per channel: ``0x82 00 <u24 count>`` then ``0x82 01 <src> <int8…>``
+        Reply per channel: ``0x82 00 <u24 count>`` (an MSO5102D sends the channel
+        before the count) then ``0x82 01 <src> <int8…>``
         chunks, or ``0x82 03 <ch>`` if that channel has no data; the request
         ends with ``0x82 02 <src>``. The ``<src>`` byte in data chunks only echoes
         the request, so with source 4 the channels (CH1, CH2, MATH) are told apart
@@ -438,7 +448,7 @@ class DSO5000P:
             if sub == P.SUB_START:
                 ch = pending.pop(0) if pending else -1
                 current = Waveform(source=ch, samples=b"",
-                                   declared_length=int.from_bytes(pkt.payload[1:4], "little"))
+                                   declared_length=int.from_bytes(pkt.payload[-3:], "little"))
                 waves.append(current)
             elif sub == P.SUB_DATA:
                 if current is None:  # data without a start packet

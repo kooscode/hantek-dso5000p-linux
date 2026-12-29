@@ -74,6 +74,9 @@ The scope's display, captured over USB with `hantek-dso screenshot`:
 
 Tested with a DSO5102P (modified to 200 MHz) running firmware 3.40.0 (210225).
 
+The command line's `info`, `settings`, `wave` and `screenshot` were also tested with an
+MSO5102D. Changing its settings, the GUI and its logic analyser were not.
+
 ## Installation
 
 ```bash
