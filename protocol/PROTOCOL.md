@@ -267,6 +267,25 @@ writable when `/protocol.inf` is parsed. Tested results:
 Always read the block, change fields, and write it back; never send stale
 values. `DSO5000P.set()` allows only the tested fields unless `force=True`.
 
+### 4.4 MSO5102D
+
+Seen on one MSO5102D with a 100 MHz bandwidth, with reading commands only (its
+firmware version wasn't noted). Settings writes and keys haven't been tried.
+
+* The block is **213 bytes [HW]**. `TRIG-SWAP-CH1-PULSE-TIME` is 8 bytes. For both
+  channels, `TRIG-SWAP-CHn-OVERTIME-NEG` (1) and `-OVERTIME-TIME` (8) take the place
+  of the six `TRIG-SWAP-CHn-SLOPE-*` fields. Seven logic analyser fields follow
+  `CONTROL-DISP-MENU`: `LA-SWI` (1), `LA-CHANNEL-STATE` (2), `LA-CURRENT-CHANNEL` (1),
+  `LA-D7-D0-THRESHOLD-TYPE` (1), `LA-D15-D8-THRESHOLD-TYPE` (1),
+  `LA-D7-D0-USER-THRESHOLD-VOLT` (2), `LA-D15-D8-USER-THRESHOLD-VOLT` (2).
+  The client reads `/protocol.inf` from the scope when the length isn't what it expects.
+* `VERT-CHn-VB` 6 is 200 mV/div before the probe factor **[HW]**, one step from the table
+  above. The other values are assumed to be shifted in the same way.
+* At 80 ns/div on the screen, `HORIZ-WIN-TB` was 5, as in the table, but `HORIZ-TB` was
+  6 or 7 **[HW]**. At 80 µs and 200 µs/div they were the same.
+* The waveform start frame has the channel (0 or 1) before the count:
+  `0x82 00 <channel> <u24 LE count>` **[HW]**.
+
 ## 5. Keys (0x13)
 
 The key code is an index into `/keyprotocol.inf` (copy in
